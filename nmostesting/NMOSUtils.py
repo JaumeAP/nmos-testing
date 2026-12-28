@@ -87,6 +87,7 @@ class NMOSUtils(object):
         """Seed RANDOM from CONFIG.RANDOM_SEED and a name, such as a test name"""
         # The built-in hash() of a str differs between processes unless PYTHONHASHSEED is set,
         # so it would not reproduce the same values for a given RANDOM_SEED
+        assert CONFIG.RANDOM_SEED is not None
         NMOSUtils.RANDOM.seed(CONFIG.RANDOM_SEED ^ zlib.crc32(name.encode()))
 
     def __init__(self, url):
