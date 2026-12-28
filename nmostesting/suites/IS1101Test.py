@@ -1543,6 +1543,8 @@ class IS1101Test(GenericTest):
         if len(self.flow_format_video) == 0:
             return test.UNCLEAR("There is no video format")
 
+        tested = False
+        not_tested = "No resources found to perform this test."
         for sender_id in self.flow_format_video:
             valid, response = self.do_request(
                 "GET", self.build_sender_status_url(sender_id)
@@ -1689,7 +1691,8 @@ class IS1101Test(GenericTest):
             if not valid:
                 return test.FAIL("Unexpected response from the streamcompatibility API: {}".format(response))
             if response.status_code == 422 and "urn:x-nmos:cap:format:grain_rate" in constraint_set1:
-                return test.UNCLEAR("Sender {} does not support an alternative grain_rate".format(sender_id))
+                not_tested = "Sender {} does not support an alternative grain_rate".format(sender_id)
+                continue
             if response.status_code != 200:
                 return test.FAIL(
                     "The sender {} constraints change has failed: {}"
@@ -1741,13 +1744,18 @@ class IS1101Test(GenericTest):
                 return test.FAIL(
                     "The sender {} constraints cannot be deleted".format(sender_id)
                 )
-        return test.PASS()
+            tested = True
+        if tested:
+            return test.PASS()
+        return test.UNCLEAR(not_tested)
 
     def test_02_02_07_02(self, test):
         "Verify that the device adhere to the preference of the constraint_set."
         if len(self.flow_format_audio) == 0:
             return test.UNCLEAR("There is no audio format")
 
+        tested = False
+        not_tested = "No resources found to perform this test."
         for sender_id in self.flow_format_audio:
             valid, response = self.do_request(
                 "GET", self.build_sender_status_url(sender_id)
@@ -1876,7 +1884,8 @@ class IS1101Test(GenericTest):
             if not valid:
                 return test.FAIL("Unexpected response from the streamcompatibility API: {}".format(response))
             if response.status_code == 422 and "urn:x-nmos:cap:format:sample_rate" in constraint_set1:
-                return test.UNCLEAR("Sender {} does not support an alternative sample_rate".format(sender_id))
+                not_tested = "Sender {} does not support an alternative sample_rate".format(sender_id)
+                continue
             if response.status_code != 200:
                 return test.FAIL(
                     "The sender {} constraints change has failed: {}"
@@ -1922,7 +1931,10 @@ class IS1101Test(GenericTest):
                 return test.FAIL(
                     "The sender {} constraints cannot be deleted".format(sender_id)
                 )
-        return test.PASS()
+            tested = True
+        if tested:
+            return test.PASS()
+        return test.UNCLEAR(not_tested)
 
     def test_02_03_00(self, test):
         """
@@ -2192,6 +2204,8 @@ class IS1101Test(GenericTest):
                         return test.FAIL("Unexpected response from the streamcompatibility API: {}".format(response))
                     if response.status_code != 204:
                         return test.FAIL("The input {} base edid cannot be deleted".format(input_id))
+                    # Let the change settle, as the next Sender may share this Input
+                    time.sleep(CONFIG.STABLE_STATE_DELAY)
             return test.PASS()
         return test.UNCLEAR("No resources found to perform this test.")
 
@@ -2342,7 +2356,8 @@ class IS1101Test(GenericTest):
                             input_id, response
                         )
                     )
-                if response.content == default_edid:
+                effective_edid_changed = response.content != default_edid
+                if not effective_edid_changed:
                     print("Grain rate constraint are not changing effective EDID")
 
                 valid, response = self.do_request(
@@ -2367,7 +2382,8 @@ class IS1101Test(GenericTest):
                 except KeyError as e:
                     return test.FAIL("Unable to find expected key: {}".format(e))
 
-                if version == self.version[input_id]:
+                # A Sender may meet the constraint by itself, without any change to the Input
+                if effective_edid_changed and version == self.version[input_id]:
                     return test.FAIL("Version should change")
                 valid, response = self.do_request(
                     "GET", self.node_url + "senders/" + sender_id
@@ -2703,7 +2719,8 @@ class IS1101Test(GenericTest):
                             input_id, response
                         )
                     )
-                if response.content == default_edid:
+                effective_edid_changed = response.content != default_edid
+                if not effective_edid_changed:
                     print("Grain rate constraint are not changing effective EDID")
 
                 valid, response = self.do_request(
@@ -2728,7 +2745,8 @@ class IS1101Test(GenericTest):
                 except KeyError as e:
                     return test.FAIL("Unable to find expected key: {}".format(e))
 
-                if version == self.version[input_id]:
+                # A Sender may meet the constraint by itself, without any change to the Input
+                if effective_edid_changed and version == self.version[input_id]:
                     return test.FAIL("Version should change")
                 valid, response = self.do_request(
                     "GET", self.node_url + "senders/" + sender_id

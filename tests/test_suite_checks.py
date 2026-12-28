@@ -317,6 +317,29 @@ class IS1101Test(unittest.TestCase):
                 with self.subTest(test=name, flow=flow, status=status), mock.patch.dict(self.FLOW, flow):
                     self.assertEqual(getattr(self.suite, name)(Test("Test", name)).state, expected)
 
+    def test_preference_is_checked_for_every_sender(self):
+        """Senders are: good; bad (answers 400); fixed (answers 422)"""
+        audio = {"sample_rate": {"numerator": 48000}, "bit_depth": 24}
+        statuses = {"good": 200, "bad": 400, "fixed": 422}
+        for name, flow in (("test_02_02_07_01", {}), ("test_02_02_07_02", audio)):
+            for senders, expected in ((["good"], TestStates.PASS),
+                                      (["fixed", "good"], TestStates.PASS),
+                                      (["good", "fixed"], TestStates.PASS),
+                                      (["fixed", "bad"], TestStates.FAIL),
+                                      (["fixed"], TestStates.UNCLEAR)):
+                def request(method, url, **kwargs):
+                    if method == "PUT":
+                        return http_response(next(statuses[s] for s in senders if "/{}/".format(s) in url), {})
+                    if "/sources/" in url:
+                        return http_response(200, {"channels": [{}, {}]})
+                    return self.request(method, url, **kwargs)
+
+                self.suite.do_request = request
+                with self.subTest(test=name, senders=senders), mock.patch.dict(self.FLOW, flow), \
+                        mock.patch.object(self.suite, "flow_format_video", senders), \
+                        mock.patch.object(self.suite, "flow_format_audio", senders):
+                    self.assertEqual(getattr(self.suite, name)(Test("Test", name)).state, expected)
+
     def test_constrained_rate_may_leave_out_the_denominator(self):
         for name, kind, current, results in (
                 ("test_02_03_05_01", "grain_rate", {"numerator": 25},
@@ -427,6 +450,58 @@ class IS1101Test(unittest.TestCase):
                         mock.patch.object(self.suite, "flow_" + kind, {sender: old for sender in senders}):
                     result = getattr(self.suite, name)(Test("Test", name))
                     self.assertEqual((result.state, result.detail), (TestStates.PASS, ""))
+
+    def test_input_version_only_changes_with_the_effective_edid(self):
+        """A Sender that converts the rate by itself changes neither the Effective EDID nor the Input"""
+        for name, kind, old, new in (
+                ("test_02_03_05_01", "grain_rate", {"numerator": 25}, {"numerator": 50}),
+                ("test_02_03_05_02", "sample_rate", {"numerator": 48000}, {"numerator": 44100})):
+            for edid_changes, version_changes, expected in ((False, False, TestStates.PASS),
+                                                            (False, True, TestStates.PASS),
+                                                            (True, True, TestStates.PASS),
+                                                            (True, False, TestStates.FAIL)):
+                constrained = []
+
+                def request(method, url, **kwargs):
+                    if method == "PUT":
+                        constrained.append(url)
+                    if "/edid/" in url:
+                        body = b"new" if constrained and edid_changes else b"old"
+                        return http_response(200, body, "application/octet-stream")
+                    if url.endswith("/properties/"):
+                        return http_response(200, {"version": "1:{}".format(len(constrained) * version_changes)})
+                    if "/status" in url:
+                        return http_response(200, {"state": "constrained"})
+                    if method == "GET" and url.startswith(self.suite.node_url):
+                        return http_response(200, {"version": "0:{}".format(len(constrained)), "flow_id": "flow",
+                                                   kind: new})
+                    return self.request(method, url, **kwargs)
+
+                self.suite.do_request = request
+                with self.subTest(test=name, edid_changes=edid_changes, version_changes=version_changes), \
+                        mock.patch.object(self.suite, "flow_" + kind, {"sender": old}):
+                    self.assertEqual(getattr(self.suite, name)(Test("Test", name)).state, expected)
+
+    def test_base_edid_changes_are_given_time_to_settle(self):
+        """The Node applies the changes made since the last delay as one update of the Input and Sender versions"""
+        node = {"version": 0, "base": None, "applied": None}
+
+        def settle(delay):
+            if node["base"] != node["applied"]:
+                node.update(version=node["version"] + 1, applied=node["base"])
+
+        def request(method, url, **kwargs):
+            if url.rstrip("/").endswith("/edid/base"):
+                node["base"] = "edid" if method == "PUT" else None
+            elif not url.endswith("/inputs/"):
+                return http_response(200, {"version": "0:{}".format(node["version"])})
+            return self.request(method, url, **kwargs)
+
+        self.suite.do_request = request
+        self.suite.input_senders = ["first", "second"]
+        with mock.patch.object(is1101.time, "sleep", side_effect=settle):
+            result = self.suite.test_02_03_04(Test("Test", "test_02_03_04"))
+        self.assertEqual((result.state, result.detail), (TestStates.PASS, ""))
 
     def test_alternative_rates_are_valid_and_different(self):
         grain_rates = [{"numerator": n, "denominator": 1} for n in (15, 24, 25, 30, 50, 60, 120)] + \
