@@ -42,6 +42,7 @@ from enum import IntEnum
 from junit_xml import TestSuite, TestCase
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+from typing import Optional
 from requests.compat import json  # pyright: ignore[reportAttributeAccessIssue, reportPrivateImportUsage]
 
 from . import Config as CONFIG
@@ -626,7 +627,7 @@ TEST_DEFINITIONS = {
 }
 
 
-def enumerate_tests(class_def, describe=False, disable_auto=False, auto_description=None):
+def enumerate_tests(class_def, describe=False, disable_auto: Optional[bool] = False, auto_description=None):
     tests = ["all: Runs all tests in the suite" if describe else "all"]
     if not disable_auto:
         if describe:
