@@ -445,6 +445,7 @@ class BCP0070302Test(ControllerTest):
 
                 patch_request = patch_requests[0]
                 self.assert_valid_staged_patch_schema(test, patch_request)
+                self.assert_valid_staged_patch_url(test, patch_request)
 
                 patch_data = patch_request['data']
 
@@ -475,7 +476,7 @@ class BCP0070302Test(ControllerTest):
                         return test.FAIL('Receiver did not connect to correct sender')
 
                 if 'sender_id' not in patch_data or not patch_data['sender_id']:
-                    return test.WARNING('Sender id SHOULD be set in patch request')
+                    return test.FAIL('Sender id MUST be set in patch request')
 
                 if 'transport_params' in patch_data:
                     transport_params = patch_data['transport_params'][0]

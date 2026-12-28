@@ -218,6 +218,9 @@ STABLE_STATE_DELAY = 3
 STABLE_STATE_ATTEMPTS = 5
 
 # Definition of each API specification and its versions.
+# .github/scripts/cache_specifications.py reads this dict when the image is
+# built. For each version it fetches the branches matching "<version>*" and
+# checks that one of "<version>.x", "<version>-dev" and "<version>" exists.
 SPECIFICATIONS = {
     "is-04": {
         "repo": "is-04",
@@ -323,6 +326,17 @@ SPECIFICATIONS = {
             "ncp": {
                 "name": "Control Protocol"
             },
+        }
+    },
+    "is-13": {
+        "repo": "is-13",
+        "versions": ["v1.0"],
+        "default_version": "v1.0",
+        "apis": {
+            "annotation": {
+                "name": "Annotation API",
+                "raml": "AnnotationAPI.raml"
+            }
         }
     },
     "is-14": {

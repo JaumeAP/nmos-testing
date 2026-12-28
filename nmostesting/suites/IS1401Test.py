@@ -292,10 +292,10 @@ class IS1401Test(MS0501Test):
         response = self._do_request_json(test, "GET", role_paths_endpoint)
 
         for role_path in response:
-            if role_path != "root" and not role_path.startswith("root."):
-                test.FAIL("Unexpected role path syntax.", "https://specs.amwa.tv/is-14/branches/"
-                          + f"{self.apis[CONFIGURATION_API_KEY]['spec_branch']}"
-                          + "/docs/API_requests.html#url-and-usage")
+            if role_path not in ("root", "root/") and not role_path.startswith("root."):
+                return test.FAIL("Unexpected role path syntax.", "https://specs.amwa.tv/is-14/branches/"
+                                 + f"{self.apis[CONFIGURATION_API_KEY]['spec_branch']}"
+                                 + "/docs/API_requests.html#url-and-usage")
         return test.PASS()
 
     def _check_block_member_role_syntax(self, test: GenericTest, role_path: List[str]):
@@ -546,7 +546,7 @@ class IS1401Test(MS0501Test):
         """Check that all expected properties are returned by the HTTP GET of the backup dataset"""
         if isinstance(nc_object, NcBlock):
             for child in nc_object.child_objects:
-                self._check_bulk_properties(test, child)
+                self._check_bulk_properties(test, child, include_descriptors)
 
         role_path = ".".join(nc_object.role_path)
 
@@ -554,6 +554,13 @@ class IS1401Test(MS0501Test):
                                    f"?recurse=false&includeDescriptors={'true' if include_descriptors else 'false'}"
 
         bulk_properties_holder = self._get_bulk_properties_holder(test, bulk_properties_endpoint)
+
+        if nc_object.class_id == StandardClassIds.NCCLASSMANAGER.value and not include_descriptors:
+            if len(bulk_properties_holder.values) != 0:
+                raise NMOSTestException(test.FAIL("Expected empty NcBulkPropertiesHolder for Class Manager "
+                                                  "when includeDescriptors=false "
+                                                  f"for endpoint {bulk_properties_endpoint}"))
+            return
 
         if len(bulk_properties_holder.values) != 1:
             raise NMOSTestException(test.FAIL("Expected number of NcObjectPropertiesHolder "

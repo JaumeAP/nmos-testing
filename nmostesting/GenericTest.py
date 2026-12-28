@@ -154,7 +154,7 @@ class GenericTest(object):
     def parse_RAML(self):
         """Create a Specification object for each API defined in this object"""
         for api in self.apis:
-            if "raml" not in self.apis[api]:
+            if self.disable_auto or "raml" not in self.apis[api]:
                 continue
             raml_path = os.path.join(self.apis[api]["spec_path"] + '/APIs/' + self.apis[api]["raml"])
             self.apis[api]["spec"] = Specification(raml_path)
@@ -180,8 +180,7 @@ class GenericTest(object):
                 if method_name.startswith("test_"):
                     method = getattr(self, method_name)
                     if callable(method):
-                        assert CONFIG.RANDOM_SEED is not None
-                        NMOSUtils.RANDOM.seed(CONFIG.RANDOM_SEED ^ hash(method_name))
+                        NMOSUtils.seed_random(method_name)
                         print(" * Running " + method_name)
                         test = Test(inspect.getdoc(method), method_name)
                         try:
@@ -195,8 +194,7 @@ class GenericTest(object):
         if test_name != "auto" and test_name != "all":
             method = getattr(self, test_name)
             if callable(method):
-                assert CONFIG.RANDOM_SEED is not None
-                NMOSUtils.RANDOM.seed(CONFIG.RANDOM_SEED ^ hash(test_name))
+                NMOSUtils.seed_random(test_name)
                 print(" * Running " + test_name)
                 test = Test(inspect.getdoc(method), test_name)
                 try:
@@ -250,6 +248,7 @@ class GenericTest(object):
                     raise NMOSInitException("No API found or unexpected error at {} ({})".format(self.apis[api]["url"],
                                                                                                  response.status_code))
 
+        NMOSUtils.seed_random("set_up_tests")
         self.set_up_tests()
         self.result.append(test.NA(""))
 
@@ -413,8 +412,7 @@ class GenericTest(object):
         results = []
 
         for api in sorted(self.apis.keys()):
-            assert CONFIG.RANDOM_SEED is not None
-            NMOSUtils.RANDOM.seed(CONFIG.RANDOM_SEED ^ hash(api))
+            NMOSUtils.seed_random(api)
             if "raml" not in self.apis[api]:
                 continue
 

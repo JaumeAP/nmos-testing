@@ -30,9 +30,7 @@ import inspect
 import ipaddress
 import socket
 import ssl
-import subprocess
 import pkgutil
-import shlex
 import re
 
 from flask import Flask, render_template, flash, request, make_response, jsonify
@@ -52,6 +50,7 @@ from .GenericTest import NMOSInitException
 from . import TestingFacadeUtils
 from .TestResult import TestStates
 from .TestHelper import get_default_ip
+from .ExternalTools import check_external_requirements
 from .NMOSUtils import DEFAULT_ARGS
 from .CRL import CRL, CRL_API
 from .OCSP import OCSP, OCSP_API
@@ -85,6 +84,8 @@ from .suites import IS0902Test
 # from .suites import IS1001Test
 from .suites import IS1101Test
 from .suites import IS1201Test
+from .suites import IS1301Test
+from .suites import IS1302Test
 from .suites import IS1401Test
 from .suites import BCP00301Test
 from .suites import BCP0050101Test
@@ -152,6 +153,9 @@ CORS(sender_app)
 sender_app.debug = False
 sender_app.config['PORT'] = NODE.port
 sender_app.config['SECURE'] = CONFIG.ENABLE_HTTPS
+# Respond 404 to a doubled slash rather than redirect, so that Controller tests detect URLs built from
+# device control hrefs without allowing for a trailing slash
+sender_app.url_map.merge_slashes = False
 sender_app.register_blueprint(NODE_API)  # Dependency for IS0401Test
 FLASK_APPS.append(sender_app)
 
@@ -232,6 +236,7 @@ TEST_DEFINITIONS = {
             "api_key": "query",
             "disable_fields": ["host", "port"]
         }],
+        "disable_auto": True,
         "class": IS0404Test.IS0404Test
     },
     "IS-05-01": {
@@ -267,6 +272,7 @@ TEST_DEFINITIONS = {
             "api_key": "connection",
             "disable_fields": ["host", "port"]
         }],
+        "disable_auto": True,
         "class": IS0503Test.IS0503Test
     },
     "IS-06-01": {
@@ -340,6 +346,7 @@ TEST_DEFINITIONS = {
             "api_key": "system",
             "disable_fields": ["host", "port"]
         }],
+        "disable_auto": True,
         "class": IS0902Test.IS0902Test
     },
     # IS-10 testing is disabled until testing can be refactored to deal with commercial servers
@@ -388,8 +395,36 @@ TEST_DEFINITIONS = {
             "spec_key": "nmos-control-feature-sets",
             "api_key": "featuresets"
         }],
+        "auto_description": "Validates MS-05-02 class and datatype definitions advertised by the Class Manager",
         "class": IS1201Test.IS1201Test,
         "urlpath": True
+    },
+    "IS-13-01": {
+        "name": "IS-13 Annotation API",
+        "specs": [{
+            "spec_key": "is-13",
+            "api_key": "annotation"
+        }, {
+            "spec_key": "is-04",
+            "api_key": "node"
+        }],
+        "class": IS1301Test.IS1301Test
+    },
+    "IS-13-02": {
+        "name": "IS-13 Controller",
+        "specs": [{
+            "spec_key": "testing-facade",
+            "api_key": "testquestion"
+        }, {
+            "spec_key": "is-04",
+            "api_key": "query",
+            "disable_fields": ["host", "port"]
+        }, {
+            "spec_key": "is-13",
+            "api_key": "annotation",
+            "disable_fields": ["host", "port"]
+        }],
+        "class": IS1302Test.IS1302Test
     },
     "IS-14-01": {
         "name": "IS-14 Device Configuration",
@@ -413,6 +448,8 @@ TEST_DEFINITIONS = {
             "spec_key": "nmos-control-feature-sets",
             "api_key": "featuresets"
         }],
+        "auto_description": "Basic API tests derived from the IS-14 specification RAML, and validates MS-05-02 "
+                            "class and datatype definitions advertised by the Class Manager",
         "class": IS1401Test.IS1401Test,
         "selector": True
     },
@@ -422,6 +459,7 @@ TEST_DEFINITIONS = {
             "spec_key": "bcp-003-01",
             "api_key": "secure"
         }],
+        "disable_auto": True,
         "class": BCP00301Test.BCP00301Test
     },
     "BCP-005-01-01": {
@@ -461,6 +499,7 @@ TEST_DEFINITIONS = {
             "api_key": "connection",
             "disable_fields": ["host", "port"]
         }],
+        "disable_auto": True,
         "class": BCP0060102Test.BCP0060102Test
     },
     "BCP-007-03-01": {
@@ -504,6 +543,7 @@ TEST_DEFINITIONS = {
             "api_key": "connection",
             "disable_fields": ["host", "port"]
         }],
+        "disable_auto": True,
         "class": BCP0070302Test.BCP0070302Test
     },
     "BCP-008-01-01": {
@@ -533,6 +573,7 @@ TEST_DEFINITIONS = {
             "api_key": "receivermonitor",
             "disable_fields": ["host", "port", "urlpath"]
         }],
+        "auto_description": "Validates MS-05-02 class and datatype definitions advertised by the Class Manager",
         "class": BCP0080101Test.BCP0080101Test,
         "urlpath": True
     },
@@ -563,6 +604,7 @@ TEST_DEFINITIONS = {
             "api_key": "sendermonitor",
             "disable_fields": ["host", "port", "urlpath"]
         }],
+        "auto_description": "Validates MS-05-02 class and datatype definitions advertised by the Class Manager",
         "class": BCP0080201Test.BCP0080201Test,
         "urlpath": True
     },
@@ -584,12 +626,15 @@ TEST_DEFINITIONS = {
 }
 
 
-def enumerate_tests(class_def, describe=False):
-    if describe:
-        tests = ["all: Runs all tests in the suite",
-                 "auto: Basic API tests derived directly from the specification RAML"]
-    else:
-        tests = ["all", "auto"]
+def enumerate_tests(class_def, describe=False, disable_auto=False, auto_description=None):
+    tests = ["all: Runs all tests in the suite" if describe else "all"]
+    if not disable_auto:
+        if describe:
+            tests.append("auto: " + (auto_description or
+                                     "Basic API tests derived directly from the specification RAML"))
+        else:
+            tests.append("auto")
+
     for method_name in dir(class_def):
         if method_name.startswith("test_"):
             method = getattr(class_def, method_name)
@@ -658,8 +703,14 @@ class DataForm(Form):
     for test_id in TEST_DEFINITIONS:
         test_data[test_id] = copy.deepcopy(TEST_DEFINITIONS[test_id])
         test_data[test_id].pop("class")
-        test_data[test_id]["test_methods"] = enumerate_tests(TEST_DEFINITIONS[test_id]["class"])
-        test_data[test_id]["test_descriptions"] = enumerate_tests(TEST_DEFINITIONS[test_id]["class"], describe=True)
+        test_data[test_id]["test_methods"] = enumerate_tests(TEST_DEFINITIONS[test_id]["class"],
+                                                             disable_auto=TEST_DEFINITIONS[test_id]
+                                                             .get("disable_auto"))
+        test_data[test_id]["test_descriptions"] = enumerate_tests(TEST_DEFINITIONS[test_id]["class"], describe=True,
+                                                                  disable_auto=TEST_DEFINITIONS[test_id]
+                                                                  .get("disable_auto"),
+                                                                  auto_description=TEST_DEFINITIONS[test_id]
+                                                                  .get("auto_description"))
 
     hidden_options = HiddenField(default=str(max_endpoints))
     hidden_tests = HiddenField(default=json.dumps(test_data))
@@ -828,7 +879,8 @@ def run_tests(test, endpoints, test_selection=["all"]):
                                      registries=REGISTRIES,
                                      node=NODE,
                                      dns_server=DNS_SERVER,
-                                     auths=[PRIMARY_AUTH, SECONDARY_AUTH])
+                                     auths=[PRIMARY_AUTH, SECONDARY_AUTH],
+                                     disable_auto=test_def.get("disable_auto"))
 
         core_app.config['TEST_ACTIVE'] = time.time()
         try:
@@ -1054,14 +1106,19 @@ def validate_args(args, access_type="cli"):
             msg = "ERROR: The requested test suite '{}' does not exist".format(args.suite)
             return_type = ExitCodes.ERROR
         elif args.list_tests:
-            tests = enumerate_tests(TEST_DEFINITIONS[args.suite]["class"])
+            tests = enumerate_tests(TEST_DEFINITIONS[args.suite]["class"],
+                                    disable_auto=TEST_DEFINITIONS[args.suite].get("disable_auto"))
             for test_name in tests:
                 msg += test_name + '\n'
         elif args.describe_tests:
-            tests = enumerate_tests(TEST_DEFINITIONS[args.suite]["class"], describe=True)
+            tests = enumerate_tests(TEST_DEFINITIONS[args.suite]["class"], describe=True,
+                                    disable_auto=TEST_DEFINITIONS[args.suite].get("disable_auto"),
+                                    auto_description=TEST_DEFINITIONS[args.suite].get("auto_description"))
             for test_description in tests:
                 msg += test_description + '\n'
-        elif getattr(args, "selection", "all") not in enumerate_tests(TEST_DEFINITIONS[args.suite]["class"]):
+        elif getattr(args, "selection", "all") not in enumerate_tests(TEST_DEFINITIONS[args.suite]["class"],
+                                                                      disable_auto=TEST_DEFINITIONS[args.suite]
+                                                                      .get("disable_auto")):
             msg = "ERROR: Test with name '{}' does not exist in test suite '{}'".format(args.selection,
                                                                                         args.suite)
             return_type = ExitCodes.ERROR
@@ -1221,20 +1278,6 @@ def check_internal_requirements():
             if corrected_req not in installed_pkgs:
                 print(" * ERROR: Could not find Python requirement '{}'".format(requirement_name))
                 sys.exit(ExitCodes.ERROR)
-
-
-def check_external_requirements():
-    deps = {
-        "sdpoker": ("sdpoker --version", "0.3.0"),
-        "testssl": ("{} testssl/testssl.sh -v".format(shlex.quote(CONFIG.TEST_SSL_BASH)), "3.0.7")
-    }
-    for dep_name, dep_ver in deps.items():
-        try:
-            output = subprocess.check_output(dep_ver[0], stderr=subprocess.STDOUT, shell=True)
-            if dep_ver[1] not in str(output):
-                print(" * WARNING: Version of '{}' does not match the expected '{}'".format(dep_name, dep_ver[1]))
-        except subprocess.CalledProcessError:
-            print(" * WARNING: Could not find an installation of '{}'. Some tests will be disabled.".format(dep_name))
 
 
 class ExitCodes(IntEnum):
